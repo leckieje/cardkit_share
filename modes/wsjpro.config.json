@@ -11,9 +11,9 @@
 	  "maxWidth": 1274,
 	  "defaultText": "Read more",
 	  "colors": {
-		"background": "#1A2F35",
-		"text": "#F5F5F0",
-		"highlight": "#a18e53"
+		"background": "#121212",
+		"text": "#F8F9FA",
+		"highlight": "#F8F9FA"
 	  },
 	  "shadow": "#333",
 	  "sizes": [
@@ -42,9 +42,9 @@
 	  "logo": {
 		"enabled": true,
 		"display": "block",
-		"src": "logo/WSJPro_Logo-light.svg",
-		"width": 80,
-		"height": 27,
+		"src": "logo/WSJPro_Logo-2026-light.svg",
+		"width": 90,
+		"height": 24,
 		"opacity": "1",
 		"margin": -4
 	  },
@@ -121,9 +121,9 @@
 		"value": " for The Wall Street Journal"
 	  },
 	  "colors": {
-		"background": "#F5F5F0",
-		"text": "#203140",
-		"highlight": "#a18e53"
+		"background": "#F8F9FA",
+		"text": "#121212",
+		"highlight": "#121212"
 	  },
 	  "shadow": "#fff",
 	  "sizes": [
@@ -152,9 +152,9 @@
 	  "logo": {
 		"enabled": true,
 		"display": "block",
-		"src": "logo/WSJPro_Logo-dark.svg",
-		"width": 80,
-		"height": 27,
+		"src": "logo/WSJPro_Logo-2026-dark.svg",
+		"width": 90,
+		"height": 24,
 		"opacity": "1",
 		"margin": -4
 	  },

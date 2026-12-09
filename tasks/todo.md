@@ -1,3 +1,25 @@
+# Feature: WSJ Pro Card Rebrand (logo + color scheme)
+
+Scope: `modes/wsjpro.config.json` + new logo files in `logo/`. No bundle/JS changes. Fonts unchanged.
+
+- [x] 1. Add new logo — copy `/Users/leckiej/Documents/wsj-pro-logo.svg` to `logo/WSJPro_Logo-2026-light.svg` (white `#F8F9FA` fill, for dark backgrounds)
+- [x] 2. Make dark-ink variant — `logo/WSJPro_Logo-2026-dark.svg`, same file with fill swapped to `#121212` (for the light theme)
+- [x] 3. Dark theme colors — background `#1A2F35` → `#121212`; text `#F5F5F0` → `#F8F9FA`; highlight (header) gold `#a18e53` → `#F8F9FA`
+- [x] 4. Light theme colors — background `#F8F9FA`; text `#121212`; highlight `#121212`
+- [x] 5. Point both themes' `logo.src` at the new files; resize to new aspect ratio (528×140 ≈ 3.77:1) → width 90, height 24
+- [x] 6. Verify locally (static server) — dark/Social checked via headless Chrome; both themes approved by user on localhost; security review of SVG (no scripts/external refs)
+- [x] 7. Review section
+
+Old logo files are left in place (unreferenced) so rollback is a one-line change.
+
+## Review
+
+- **`logo/WSJPro_Logo-2026-light.svg`** — new masthead logo as supplied (`#F8F9FA` fill), used on the dark theme.
+- **`logo/WSJPro_Logo-2026-dark.svg`** — same logo with fill swapped to `#121212`, used on the light theme.
+- **`modes/wsjpro.config.json`** — dark theme: bg `#121212`, text + header `#F8F9FA` (gold removed). Light theme: bg `#F8F9FA`, text + header `#121212`. Both logos → new files at 90×24.
+- Verified via headless Chrome on a local static server: dark card renders with near-black bg, white header, new logo. (Data-panel JSON error is expected without the Node server.)
+- Security: SVGs contain only `<path>` elements — no scripts, event handlers, or external refs. No credentials touched.
+
 # Feature: Period Type Expansion + Dynamic Card Examples
 
 ## Feature 1: YTD + Custom Range Period Types
