@@ -69,8 +69,7 @@
 		"fontSize": 16,
 		"minFontSize": 14,
 		"maxFontSize": 18,
-		"y": 110,
-		"x": "30%",
+		"y": 185,
 		"fontWeight": 400,
 		"draggable": true
 	  },
@@ -80,8 +79,7 @@
 		"fontSize": 16,
 		"minFontSize": 14,
 		"maxFontSize": 18,
-		"y": 180,
-		"x": "30%",
+		"y": 250,
 		"fontWeight": 400,
 		"draggable": true
 	  },
@@ -91,7 +89,7 @@
 		"fontWeight": 400,
 		"minFontSize": 20,
 		"maxFontSize": 80,
-		"y": 165,
+		"y": 140,
 		"draggable": true
 	  },
 	  "bigNumberDek": {
@@ -189,8 +187,7 @@
 		"fontSize": 16,
 		"minFontSize": 14,
 		"maxFontSize": 18,
-		"y": 110,
-		"x": "30%",
+		"y": 185,
 		"fontWeight": 400,
 		"draggable": true
 	  },
@@ -200,8 +197,7 @@
 		"fontSize": 16,
 		"minFontSize": 14,
 		"maxFontSize": 18,
-		"y": 180,
-		"x": "30%",
+		"y": 250,
 		"fontWeight": 400,
 		"draggable": true
 	  },
@@ -211,7 +207,7 @@
 		"fontWeight": 400,
 		"minFontSize": 20,
 		"maxFontSize": 80,
-		"y": 165,
+		"y": 140,
 		"draggable": true
 	  },
 	  "bigNumberDek": {

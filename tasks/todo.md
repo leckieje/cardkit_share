@@ -1,3 +1,23 @@
+# Feature: WSJ Pro Card Default Layout (stacked, left-aligned)
+
+Goal: match mockup — header, big number below it, then Line 1 and Line 2 full-width below, all on one left edge.
+Scope: `modes/wsjpro.config.json` only (both themes). Header and big number are hard-coded to x=5% in the bundle, so lines align by using that same 5%.
+
+- [x] 1. Line 1 / Line 2: remove `"x": "30%"` so they fall back to the bundle default 5% (same as header + big number)
+- [x] 2. Big number: `y` 165 → 140 (sits just under header)
+- [x] 3. Line 1: `y` 110 → 185; Line 2: `y` 180 → 250
+- [x] 4. Apply to both dark and light themes
+- [x] 5. Verify on localhost (headless screenshot + user check)
+- [x] 6. Review section
+
+Note: Big Number Dek (y 200, empty by default) would overlap Line 1 if used — leaving as-is unless asked.
+
+## Review
+
+- **`modes/wsjpro.config.json`** (both themes): removed `"x": "30%"` from Line 1/Line 2 so all four text blocks share the bundle's 5% left edge; big number `y` 165→140, Line 1 `y` 110→185, Line 2 `y` 180→250. Body text now also wraps within the card instead of clipping.
+- Verified via headless Chrome screenshot (dark/Social) and user check on localhost.
+- Security: config-only position changes; no scripts, credentials, or external references added.
+
 # Feature: WSJ Pro Card Rebrand (logo + color scheme)
 
 Scope: `modes/wsjpro.config.json` + new logo files in `logo/`. No bundle/JS changes. Fonts unchanged.
