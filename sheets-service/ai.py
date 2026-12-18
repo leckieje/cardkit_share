@@ -1,6 +1,7 @@
 import os
 import json
 import time
+import re
 from flask import Blueprint, request, jsonify
 from dotenv import load_dotenv
 from google import genai
@@ -111,6 +112,79 @@ def get_example_cards():
         return result
     except Exception:
         return None
+
+
+def get_history_rows(payload_rows, sector=""):
+    """Rows for "same period across years" history.
+
+    The browser only sends the few months a card needs, so use the full
+    server-side dataset instead (filtered to the selected sector, matching the
+    browser's filter on column 11). Falls back to the payload rows if the
+    server cache is unavailable.
+    """
+    _, server_rows = get_server_rows()
+    if not server_rows:
+        return payload_rows
+    if sector:
+        return [r for r in server_rows
+                if len(r) > 11 and r[11] is not None and str(r[11]).strip() == sector]
+    return server_rows
+
+
+LINE2_MIN_WORDS = 20
+
+
+def _parse_card_text(text):
+    """Strip optional ``` fences from a model response and parse the JSON card."""
+    text = text.strip()
+    if text.startswith("```"):
+        text = text.split("\n", 1)[1] if "\n" in text else text[3:]
+        if text.endswith("```"):
+            text = text[:-3]
+        text = text.strip()
+    return json.loads(text), text
+
+
+# Spelled-out numbers 10+ or the word "percent" break the house style (digits for those).
+SPELLED_BIG_NUMBER_RE = re.compile(
+    r"\b(percent|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|"
+    r"twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred)\b", re.IGNORECASE)
+
+
+def _card_problems(card):
+    """Return a list of style problems the model should fix, or [] if the card is OK."""
+    problems = []
+    line2_words = len(str(card.get("line2", "")).split())
+    if line2_words < LINE2_MIN_WORDS:
+        problems.append(f"line2 had only {line2_words} words; it MUST be exactly 2 sentences and 25-40 words, like the examples.")
+    text = f"{card.get('line1', '')} {card.get('line2', '')}"
+    spelled = sorted(set(m.lower() for m in SPELLED_BIG_NUMBER_RE.findall(text)))
+    if spelled:
+        problems.append(f"Spelled-out numbers found ({', '.join(spelled)}). Use digits for every percentage and any number 10+, e.g. \"5%\", \"11 deals\".")
+    return problems
+
+
+def generate_card_json(prompt):
+    """Generate a card; retry once if it breaks the line2-length or number-style rules.
+
+    Returns (card_dict, raw_text). The retry is only kept if it has fewer problems.
+    """
+    client = get_client()
+    response = client.models.generate_content(model=GEMINI_MODEL, contents=prompt)
+    result, text = _parse_card_text(response.text)
+    problems = _card_problems(result)
+    if problems:
+        retry_prompt = (prompt + "\n\n=== FIX REQUIRED ===\nYour previous answer was:\n" + json.dumps(result)
+                        + "\nProblems:\n- " + "\n- ".join(problems)
+                        + "\nRewrite the whole card fixing these. Keep every other rule and every verified number.")
+        try:
+            retry = client.models.generate_content(model=GEMINI_MODEL, contents=retry_prompt)
+            retry_result, retry_text = _parse_card_text(retry.text)
+            if len(_card_problems(retry_result)) < len(problems):
+                return retry_result, retry_text
+        except Exception:
+            pass  # keep the first result if the retry fails
+    return result, text
 
 
 def filter_rows_by_period(rows, year, month, half="full"):
@@ -720,7 +794,7 @@ def auto_card():
     yoy_pct = round(((current_deals - yoy_deals) / yoy_deals) * 100) if yoy_deals else 0
 
     # Historical context: same month/half across all years
-    historical = compute_historical_context(rows, month, half)
+    historical = compute_historical_context(get_history_rows(rows, sector), month, half)
     historical_str = ", ".join(f"{y}: {c} deals" for y, c in historical.items())
 
     # Compute sector YoY changes for the current period (unique deals, not rows)
@@ -729,22 +803,24 @@ def auto_card():
     yoy_sector_rows = filter_rows_by_period(rows, year - 1, month, half)
     current_sectors = defaultdict(set)
     yoy_sectors = defaultdict(set)
+    # NOTE: use `row_sector`/`sec` here, never `sector` -- that name holds the
+    # user's selected sector filter and must not be overwritten.
     for row in current_sector_rows:
-        sector = str(row[11]).strip() if len(row) > 11 and row[11] else ""
+        row_sector = str(row[11]).strip() if len(row) > 11 and row[11] else ""
         deal_code = str(row[1]).strip() if len(row) > 1 and row[1] else ""
-        if sector and deal_code:
-            current_sectors[sector].add(deal_code)
+        if row_sector and deal_code:
+            current_sectors[row_sector].add(deal_code)
     for row in yoy_sector_rows:
-        sector = str(row[11]).strip() if len(row) > 11 and row[11] else ""
+        row_sector = str(row[11]).strip() if len(row) > 11 and row[11] else ""
         deal_code = str(row[1]).strip() if len(row) > 1 and row[1] else ""
-        if sector and deal_code:
-            yoy_sectors[sector].add(deal_code)
+        if row_sector and deal_code:
+            yoy_sectors[row_sector].add(deal_code)
     sector_changes = []
-    for sector in current_sectors:
-        curr = len(current_sectors[sector])
-        prev = len(yoy_sectors.get(sector, set()))
+    for sec in current_sectors:
+        curr = len(current_sectors[sec])
+        prev = len(yoy_sectors.get(sec, set()))
         pct = round(((curr - prev) / prev) * 100) if prev else None
-        sector_changes.append((sector, curr, prev, pct))
+        sector_changes.append((sec, curr, prev, pct))
     sector_changes.sort(key=lambda x: x[1], reverse=True)
     sector_yoy_str = "\n".join(
         f"  - {s}: {c} deals now vs {p} last year ({pct:+d}%)" if pct is not None else f"  - {s}: {c} deals (new)"
@@ -822,9 +898,11 @@ Top PE firms (by unique deal count):
 - bigNumberHed is ALWAYS the YoY % change with sign: "+14%" or "-21%"
 - line1 MUST contain the phrase "tracked by WSJ Pro" or "according to data tracked by WSJ Pro" — every single time.
 - line1: 2-3 tight sentences. Vary your opening. Use deal count, historical rank, and MoM change naturally.
-- line2: 1-2 sentences. Pick ONE angle: top firm + named acquisitions, OR sector trend with YoY %. Don't cram both.
+- line2: Pick ONE angle: top firm + named acquisitions, OR sector trend with YoY %. Write exactly 2 sentences, 25-40 words total, matching the length and structure of the examples: sentence one names the firm or sector and its number; sentence two adds concrete detail such as named platforms/acquisitions or a comparison. Never a single short sentence.
 - NEVER use parentheses in any output field. Write everything inline.
-- Write numbers under 10 as words. Use "period's" not "period has."
+- Numbers: use digits for every percentage and for any number 10 or higher, e.g. "23%", "155 deals". Spell out only whole numbers one through nine, e.g. "five add-on deals". Never write "percent" as a word.
+- Scope: {('All counts and percentages on this card describe only ' + sector + ' add-on deals.') if sector else 'The deal count and YoY/MoM percentages describe ALL add-on deals in the period. Never attribute them to a single sector or firm; a sector or firm may only be given its own number from the lists above.'}
+- Use "period's" not "period has."
 - Never use "approximately," "notably," "significant," "robust," or "showcasing." No AI filler.
 - The title for this card is always "{period_title}".
 {'- SECTOR FOCUS: This card covers only ' + sector + ' deals. All stats, firms, and comparisons are scoped to this sector. Reference "' + sector + '" by name in line1.' if sector else ''}
@@ -851,16 +929,9 @@ Sector YoY:
 === OUTPUT ===
 Respond with ONLY the JSON object. No markdown, no explanation."""
 
+    text = ""
     try:
-        client = get_client()
-        response = client.models.generate_content(model=GEMINI_MODEL, contents=prompt)
-        text = response.text.strip()
-        if text.startswith("```"):
-            text = text.split("\n", 1)[1] if "\n" in text else text[3:]
-            if text.endswith("```"):
-                text = text[:-3]
-            text = text.strip()
-        result = json.loads(text)
+        result, text = generate_card_json(prompt)
         result["_stats"] = stats
         return jsonify(result)
     except json.JSONDecodeError:
@@ -892,7 +963,7 @@ def auto_card_quarter(data, rows, headers, year, sector=""):
     yoy_pct = round(((current_deals - yoy_deals) / yoy_deals) * 100) if yoy_deals else 0
 
     # Historical quarterly context
-    historical = compute_historical_quarters(rows, quarter)
+    historical = compute_historical_quarters(get_history_rows(rows, sector), quarter)
     historical_str = ", ".join(f"{y}: {c} deals" for y, c in historical.items())
 
     # Sector YoY changes (unique deals, not rows)
@@ -900,22 +971,24 @@ def auto_card_quarter(data, rows, headers, year, sector=""):
     yoy_sector_rows = filter_rows_by_quarter(rows, year - 1, quarter)
     current_sectors = defaultdict(set)
     yoy_sectors = defaultdict(set)
+    # NOTE: use `row_sector`/`sec` here, never `sector` -- that name holds the
+    # user's selected sector filter and must not be overwritten.
     for row in current_sector_rows:
-        sector = str(row[11]).strip() if len(row) > 11 and row[11] else ""
+        row_sector = str(row[11]).strip() if len(row) > 11 and row[11] else ""
         deal_code = str(row[1]).strip() if len(row) > 1 and row[1] else ""
-        if sector and deal_code:
-            current_sectors[sector].add(deal_code)
+        if row_sector and deal_code:
+            current_sectors[row_sector].add(deal_code)
     for row in yoy_sector_rows:
-        sector = str(row[11]).strip() if len(row) > 11 and row[11] else ""
+        row_sector = str(row[11]).strip() if len(row) > 11 and row[11] else ""
         deal_code = str(row[1]).strip() if len(row) > 1 and row[1] else ""
-        if sector and deal_code:
-            yoy_sectors[sector].add(deal_code)
+        if row_sector and deal_code:
+            yoy_sectors[row_sector].add(deal_code)
     sector_changes = []
-    for sector in current_sectors:
-        curr = len(current_sectors[sector])
-        prev = len(yoy_sectors.get(sector, set()))
+    for sec in current_sectors:
+        curr = len(current_sectors[sec])
+        prev = len(yoy_sectors.get(sec, set()))
         pct = round(((curr - prev) / prev) * 100) if prev else None
-        sector_changes.append((sector, curr, prev, pct))
+        sector_changes.append((sec, curr, prev, pct))
     sector_changes.sort(key=lambda x: x[1], reverse=True)
     sector_yoy_str = "\n".join(
         f"  - {s}: {c} deals now vs {p} last year ({pct:+d}%)" if pct is not None else f"  - {s}: {c} deals (new)"
@@ -983,9 +1056,11 @@ Top PE firms (by unique deal count):
 - bigNumberHed is ALWAYS the YoY % change with sign: "+12%" or "-8%"
 - line1 MUST contain the phrase "tracked by WSJ Pro" or "according to data tracked by WSJ Pro" — every single time.
 - line1: 2 tight sentences. State the YoY change, then the deal count with historical context.
-- line2: 1-2 sentences. ONE angle: sector trend with QoQ detail, OR most active month/firm.
+- line2: ONE angle: sector trend with QoQ detail, OR most active month/firm. Write exactly 2 sentences, 25-40 words total, matching the length and structure of the examples: sentence one names the firm or sector and its number; sentence two adds concrete detail such as named platforms/acquisitions or a comparison. Never a single short sentence.
 - NEVER use parentheses in any output field. Write everything inline.
-- Write numbers under 10 as words. No AI filler words.
+- Numbers: use digits for every percentage and for any number 10 or higher, e.g. "23%", "155 deals". Spell out only whole numbers one through nine, e.g. "five add-on deals". Never write "percent" as a word.
+- Scope: {('All counts and percentages on this card describe only ' + sector + ' add-on deals.') if sector else 'The deal count and YoY/MoM percentages describe ALL add-on deals in the period. Never attribute them to a single sector or firm; a sector or firm may only be given its own number from the lists above.'}
+- No AI filler words.
 - Never use "approximately," "notably," "significant," "robust," or "showcasing."
 - Title is always "{period_title}".
 {'- SECTOR FOCUS: This card covers only ' + sector + ' deals. All stats, firms, and comparisons are scoped to this sector. Reference "' + sector + '" by name in line1.' if sector else ''}
@@ -1009,16 +1084,9 @@ Sector YoY:
 === OUTPUT ===
 Respond with ONLY the JSON object. No markdown, no explanation."""
 
+    text = ""
     try:
-        client = get_client()
-        response = client.models.generate_content(model=GEMINI_MODEL, contents=prompt)
-        text = response.text.strip()
-        if text.startswith("```"):
-            text = text.split("\n", 1)[1] if "\n" in text else text[3:]
-            if text.endswith("```"):
-                text = text[:-3]
-            text = text.strip()
-        result = json.loads(text)
+        result, text = generate_card_json(prompt)
         result["_stats"] = stats
         return jsonify(result)
     except json.JSONDecodeError:
@@ -1051,7 +1119,7 @@ def auto_card_ytd(data, rows, headers, year, sector=""):
 
     yoy_pct = round(((current_deals - yoy_deals) / yoy_deals) * 100) if yoy_deals else 0
 
-    historical = compute_historical_ytd(rows, through_month)
+    historical = compute_historical_ytd(get_history_rows(rows, sector), through_month)
     historical_str = ", ".join(f"{y}: {c} deals" for y, c in historical.items())
 
     # Sector YoY changes
@@ -1059,22 +1127,24 @@ def auto_card_ytd(data, rows, headers, year, sector=""):
     yoy_sector_rows = filter_rows_by_ytd(rows, year - 1, through_month)
     current_sectors = defaultdict(set)
     yoy_sectors = defaultdict(set)
+    # NOTE: use `row_sector`/`sec` here, never `sector` -- that name holds the
+    # user's selected sector filter and must not be overwritten.
     for row in current_sector_rows:
-        sector = str(row[11]).strip() if len(row) > 11 and row[11] else ""
+        row_sector = str(row[11]).strip() if len(row) > 11 and row[11] else ""
         deal_code = str(row[1]).strip() if len(row) > 1 and row[1] else ""
-        if sector and deal_code:
-            current_sectors[sector].add(deal_code)
+        if row_sector and deal_code:
+            current_sectors[row_sector].add(deal_code)
     for row in yoy_sector_rows:
-        sector = str(row[11]).strip() if len(row) > 11 and row[11] else ""
+        row_sector = str(row[11]).strip() if len(row) > 11 and row[11] else ""
         deal_code = str(row[1]).strip() if len(row) > 1 and row[1] else ""
-        if sector and deal_code:
-            yoy_sectors[sector].add(deal_code)
+        if row_sector and deal_code:
+            yoy_sectors[row_sector].add(deal_code)
     sector_changes = []
-    for sector in current_sectors:
-        curr = len(current_sectors[sector])
-        prev = len(yoy_sectors.get(sector, set()))
+    for sec in current_sectors:
+        curr = len(current_sectors[sec])
+        prev = len(yoy_sectors.get(sec, set()))
         pct = round(((curr - prev) / prev) * 100) if prev else None
-        sector_changes.append((sector, curr, prev, pct))
+        sector_changes.append((sec, curr, prev, pct))
     sector_changes.sort(key=lambda x: x[1], reverse=True)
     sector_yoy_str = "\n".join(
         f"  - {s}: {c} deals now vs {p} last year ({pct:+d}%)" if pct is not None else f"  - {s}: {c} deals (new)"
@@ -1139,9 +1209,11 @@ YTD YoY change: {yoy_pct:+d}% (from {yoy_deals} deals in Jan–{month_names_shor
 - bigNumberHed is ALWAYS the YoY % change with sign: "+15%" or "-8%"
 - line1 MUST contain the phrase "tracked by WSJ Pro" or "according to data tracked by WSJ Pro" — every single time.
 - line1: 2 tight sentences. State the YoY change for the YTD period, then the deal count with historical context.
-- line2: 1-2 sentences. ONE angle: sector trend with YoY detail, OR most active firm.
+- line2: ONE angle: sector trend with YoY detail, OR most active firm. Write exactly 2 sentences, 25-40 words total, matching the length and structure of the examples: sentence one names the firm or sector and its number; sentence two adds concrete detail such as named platforms/acquisitions or a comparison. Never a single short sentence.
 - NEVER use parentheses in any output field. Write everything inline.
-- Write numbers under 10 as words. No AI filler words.
+- Numbers: use digits for every percentage and for any number 10 or higher, e.g. "23%", "155 deals". Spell out only whole numbers one through nine, e.g. "five add-on deals". Never write "percent" as a word.
+- Scope: {('All counts and percentages on this card describe only ' + sector + ' add-on deals.') if sector else 'The deal count and YoY/MoM percentages describe ALL add-on deals in the period. Never attribute them to a single sector or firm; a sector or firm may only be given its own number from the lists above.'}
+- No AI filler words.
 - Never use "approximately," "notably," "significant," "robust," or "showcasing."
 - Title is always "{period_title}".
 {'- SECTOR FOCUS: This card covers only ' + sector + ' deals. All stats, firms, and comparisons are scoped to this sector. Reference "' + sector + '" by name in line1.' if sector else ''}
@@ -1167,16 +1239,9 @@ Sector YoY:
 === OUTPUT ===
 Respond with ONLY the JSON object. No markdown, no explanation."""
 
+    text = ""
     try:
-        client = get_client()
-        response = client.models.generate_content(model=GEMINI_MODEL, contents=prompt)
-        text = response.text.strip()
-        if text.startswith("```"):
-            text = text.split("\n", 1)[1] if "\n" in text else text[3:]
-            if text.endswith("```"):
-                text = text[:-3]
-            text = text.strip()
-        result = json.loads(text)
+        result, text = generate_card_json(prompt)
         result["_stats"] = stats
         return jsonify(result)
     except json.JSONDecodeError:
@@ -1217,22 +1282,24 @@ def auto_card_custom(data, rows, headers, sector=""):
     yoy_sector_rows = filter_rows_by_date_range(rows, yoy_start, yoy_end)
     current_sectors = defaultdict(set)
     yoy_sectors = defaultdict(set)
+    # NOTE: use `row_sector`/`sec` here, never `sector` -- that name holds the
+    # user's selected sector filter and must not be overwritten.
     for row in current_sector_rows:
-        sector = str(row[11]).strip() if len(row) > 11 and row[11] else ""
+        row_sector = str(row[11]).strip() if len(row) > 11 and row[11] else ""
         deal_code = str(row[1]).strip() if len(row) > 1 and row[1] else ""
-        if sector and deal_code:
-            current_sectors[sector].add(deal_code)
+        if row_sector and deal_code:
+            current_sectors[row_sector].add(deal_code)
     for row in yoy_sector_rows:
-        sector = str(row[11]).strip() if len(row) > 11 and row[11] else ""
+        row_sector = str(row[11]).strip() if len(row) > 11 and row[11] else ""
         deal_code = str(row[1]).strip() if len(row) > 1 and row[1] else ""
-        if sector and deal_code:
-            yoy_sectors[sector].add(deal_code)
+        if row_sector and deal_code:
+            yoy_sectors[row_sector].add(deal_code)
     sector_changes = []
-    for sector in current_sectors:
-        curr = len(current_sectors[sector])
-        prev = len(yoy_sectors.get(sector, set()))
+    for sec in current_sectors:
+        curr = len(current_sectors[sec])
+        prev = len(yoy_sectors.get(sec, set()))
         pct = round(((curr - prev) / prev) * 100) if prev else None
-        sector_changes.append((sector, curr, prev, pct))
+        sector_changes.append((sec, curr, prev, pct))
     sector_changes.sort(key=lambda x: x[1], reverse=True)
     sector_yoy_str = "\n".join(
         f"  - {s}: {c} deals now vs {p} last year ({pct:+d}%)" if pct is not None else f"  - {s}: {c} deals (new)"
@@ -1294,9 +1361,11 @@ Top PE firms (by unique deal count):
 - bigNumberHed is ALWAYS the YoY % change with sign: "+10%" or "-5%"
 - line1 MUST contain the phrase "tracked by WSJ Pro" or "according to data tracked by WSJ Pro" — every single time.
 - line1: 2 tight sentences. State the YoY change, then the deal count with context.
-- line2: 1-2 sentences. ONE angle: sector trend with YoY detail, OR most active firm.
+- line2: ONE angle: sector trend with YoY detail, OR most active firm. Write exactly 2 sentences, 25-40 words total, matching the length and structure of the examples: sentence one names the firm or sector and its number; sentence two adds concrete detail such as named platforms/acquisitions or a comparison. Never a single short sentence.
 - NEVER use parentheses in any output field. Write everything inline.
-- Write numbers under 10 as words. No AI filler words.
+- Numbers: use digits for every percentage and for any number 10 or higher, e.g. "23%", "155 deals". Spell out only whole numbers one through nine, e.g. "five add-on deals". Never write "percent" as a word.
+- Scope: {('All counts and percentages on this card describe only ' + sector + ' add-on deals.') if sector else 'The deal count and YoY/MoM percentages describe ALL add-on deals in the period. Never attribute them to a single sector or firm; a sector or firm may only be given its own number from the lists above.'}
+- No AI filler words.
 - Never use "approximately," "notably," "significant," "robust," or "showcasing."
 - Title is always "{period_title}".
 {'- SECTOR FOCUS: This card covers only ' + sector + ' deals. All stats, firms, and comparisons are scoped to this sector. Reference "' + sector + '" by name in line1.' if sector else ''}
@@ -1319,16 +1388,9 @@ Sector YoY:
 === OUTPUT ===
 Respond with ONLY the JSON object. No markdown, no explanation."""
 
+    text = ""
     try:
-        client = get_client()
-        response = client.models.generate_content(model=GEMINI_MODEL, contents=prompt)
-        text = response.text.strip()
-        if text.startswith("```"):
-            text = text.split("\n", 1)[1] if "\n" in text else text[3:]
-            if text.endswith("```"):
-                text = text[:-3]
-            text = text.strip()
-        result = json.loads(text)
+        result, text = generate_card_json(prompt)
         result["_stats"] = stats
         return jsonify(result)
     except json.JSONDecodeError:
