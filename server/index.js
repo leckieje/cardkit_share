@@ -3,6 +3,7 @@ const express = require('express');
 const path = require('path');
 const helmet = require('helmet');
 const cors = require('cors');
+const compression = require('compression');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -17,6 +18,9 @@ app.use(helmet({
 app.use(cors({
   origin: process.env.ALLOWED_ORIGIN || (process.env.NODE_ENV === 'production' ? false : '*'),
 }));
+
+// Gzip responses (the /api/sheets/raw payload shrinks ~8.7 MB -> ~1.7 MB).
+app.use(compression());
 
 // Allow up to 10 MB bodies to accommodate base64-encoded images in project state.
 app.use(express.json({ limit: '10mb' }));

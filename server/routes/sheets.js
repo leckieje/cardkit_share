@@ -5,7 +5,7 @@ const SHEETS_SERVICE_URL = process.env.SHEETS_SERVICE_URL || 'http://127.0.0.1:5
 
 router.get('/raw', async (req, res, next) => {
   try {
-    const { spreadsheet, range } = req.query;
+    const { spreadsheet, range, after } = req.query;
     if (!spreadsheet || !range) {
       return res.status(400).json({ error: 'spreadsheet and range query params required' });
     }
@@ -13,6 +13,8 @@ router.get('/raw', async (req, res, next) => {
     const url = new URL('/raw', SHEETS_SERVICE_URL);
     url.searchParams.set('spreadsheet', spreadsheet);
     url.searchParams.set('range', range);
+    // Optional date filter (MM/DD/YYYY) used by the fast "recent rows" first load.
+    if (typeof after === 'string' && after) url.searchParams.set('after', after);
 
     const response = await fetch(url.toString(), { signal: AbortSignal.timeout(30000) });
     const data = await response.json();
