@@ -2693,6 +2693,32 @@
     });
   }
 
+  // ── Reset layout ──────────────────────────────────────────────────────────
+  // Clears drag offsets so every element returns to its config position.
+  // Text, font sizes, theme and size are left alone. Uses Snap's API (not
+  // just the DOM attribute) so Snap's cached matrix doesn't re-apply the old
+  // offset on the next redraw. The SVG MutationObserver in watchScope then
+  // auto-saves the reset layout to the current project.
+  function resetLayout() {
+    var svg = document.querySelector('svg');
+    if (!svg) return;
+    svg.querySelectorAll('[name][transform]').forEach(function (el) {
+      if (window.Snap) {
+        window.Snap(el).transform('');
+      } else {
+        el.setAttribute('transform', 'matrix(1,0,0,1,0,0)');
+      }
+    });
+  }
+
+  document.addEventListener('click', function (e) {
+    var btn = e.target && e.target.closest && e.target.closest('#ck-reset-layout');
+    if (btn) {
+      e.preventDefault();
+      resetLayout();
+    }
+  });
+
   var sheetsInterval = setInterval(function () {
     if (document.getElementById('ck-table-wrapper')) {
       clearInterval(sheetsInterval);

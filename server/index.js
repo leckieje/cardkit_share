@@ -34,10 +34,14 @@ app.use('/api/card-examples', require('./routes/card-examples'));
 // Static files: serve the cardkit-build directory (parent of server/).
 const STATIC_DIR = path.join(__dirname, '..');
 app.use(express.static(STATIC_DIR, {
-  // Disable caching on index.html and the shim so updates reach clients immediately.
+  // Disable caching on index.html, the shim, view templates and mode configs so
+  // updates reach clients immediately (browsers revalidate via ETag instead).
   setHeaders(res, filePath) {
     var base = path.basename(filePath);
-    if (base === 'index.html' || base === 'cardkit-shim.js') {
+    var dir = path.basename(path.dirname(filePath));
+    if (base === 'index.html' || base === 'cardkit-shim.js' ||
+        (dir === 'views' && base.endsWith('.html')) ||
+        (dir === 'modes' && base.endsWith('.json'))) {
       res.setHeader('Cache-Control', 'no-cache');
     }
   },
