@@ -88,7 +88,8 @@ def get_example_cards():
         return _examples_cache["text"]
 
     try:
-        node_url = os.environ.get("NODE_SERVER_URL", "http://127.0.0.1:3000")
+        # Node and Flask share the container; Node listens on $PORT (8080 on Cloud Run).
+        node_url = os.environ.get("NODE_SERVER_URL") or f"http://127.0.0.1:{os.environ.get('PORT', '3000')}"
         url = f"{node_url}/api/card-examples/active"
         req = urllib.request.Request(url, headers={"Accept": "application/json"})
         resp = urllib.request.urlopen(req, timeout=5)
@@ -1044,7 +1045,8 @@ Top PE firms (by unique deal count):
             verified_facts += f"  - {sname}: {scurr} deals (new)\n"
     verified_facts += f"\nHistorical (Q{quarter} by year): {historical_str}\n"
 
-    examples_block = get_example_cards() or FALLBACK_EXAMPLES_QUARTERLY
+    # Saved examples are monthly-style cards; quarterly cards keep the quarterly set.
+    examples_block = FALLBACK_EXAMPLES_QUARTERLY
 
     prompt = f"""{verified_facts}
 

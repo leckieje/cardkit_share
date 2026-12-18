@@ -2337,6 +2337,26 @@
     });
   }
 
+  // Read the card text currently on the canvas (including the user's edits),
+  // keyed by auto-card field. Falls back to `fallback` for any missing field.
+  function getCurrentCardText(fallback) {
+    var result = {};
+    Object.keys(fallback || {}).forEach(function (k) { result[k] = fallback[k]; });
+    var scope = getControllerScope();
+    var els = scope && scope.config && scope.config.svg && scope.config.svg.elements;
+    if (!els) return result;
+    var childMap = {};
+    getElementScopes(scope).forEach(function (child) {
+      if (child.element && child.element.name) childMap[child.element.name] = child.element;
+    });
+    Object.keys(CARD_FIELD_TO_ELEMENT).forEach(function (field) {
+      var elName = CARD_FIELD_TO_ELEMENT[field];
+      var el = childMap[elName] || findByName(els, elName);
+      if (el && isScalar(el.value)) result[field] = String(el.value);
+    });
+    return result;
+  }
+
   function handleChat() {
     var input = document.getElementById('ck-chat-input');
     var messages = document.getElementById('ck-chat-messages');
@@ -2657,7 +2677,8 @@
     if (yesBtn) yesBtn.addEventListener('click', function () {
       var ctx = getCardContext();
       var payload = {
-        card_text: cardText,
+        // Save what's on the card now (with any edits), not the raw AI output.
+        card_text: getCurrentCardText(cardText),
         period: ctx,
         period_label: buildPeriodLabel(),
       };

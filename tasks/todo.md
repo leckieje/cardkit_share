@@ -1,3 +1,17 @@
+# Feature: Use curated saved examples + npm audit (2026-12-18)
+
+- [x] 1. Example curation (live data, no deploy): unselected 3 flawed AI-written examples (Leisure Arts Hospitality Nov, Searchlight Oct, AUGUST SPOTLIGHT); selected the 3 originals (Full month +14%/-11%, Full month +21%, 1st half +53%). Active five = the original hand-written cards.
+- [x] 2. `sheets-service/ai.py` `get_example_cards()`: default URL is now `http://127.0.0.1:$PORT` (Node's port, 8080 on Cloud Run) instead of hard-coded `:3000`, so saved examples are actually read.
+- [x] 3. `ai.py` quarterly prompt: always uses `FALLBACK_EXAMPLES_QUARTERLY` (the saved pool is monthly-style).
+- [x] 4. `scripts/cardkit-shim.js`: new `getCurrentCardText()`; "Save as example" saves the card text as it currently reads (including edits), not the raw AI output. `index.html` shim cache-buster → `v=20261218a`.
+- [x] 5. `npm audit fix` (non-breaking): 11 → 6 advisories; critical `proxy-addr` and high `body-parser`/`nanoid`/`form-data` fixed. Remaining 6 are moderate, all `uuid` via `@google-cloud/storage` (needs a breaking major upgrade; low exposure).
+- [ ] 6. Commit, push, deploy, verify live
+
+## Review
+- Verified: browser test with network mocks: AI fill → edit Line 2 → Save sends `line2: "Edited by the editor."`. Python reaches Node `/api/card-examples/active` on `$PORT` and gets the 5 examples. Server smoke test after `npm audit fix`: static + helmet headers, `/api/sheets/raw` with `after`, gzip, JSON body parsing (400 on bad JSON), nanoid OK.
+- Note: the first examples fetch on a cold instance can exceed the 5 s timeout. That card then uses the built-in examples (currently identical), and the next card retries.
+- Security: no new endpoints or inputs. The examples fetch is container-local (127.0.0.1). Dependency updates are within existing semver ranges.
+
 # Fix: AI Auto-fill accuracy & line2 quality (2026-12-18)
 
 ## Root causes (verified against live app + captured prompts)
